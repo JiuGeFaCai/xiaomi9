@@ -1394,7 +1394,9 @@ jobs:
           sed -i '/"protected_exports_list": "android\/abi_gki_protected_exports_aarch64"/d' BUILD.bazel
           fi
           
-          if grep -q 'protected_module_names_list' BUILD.bazel 2>/dev/null; then
+          if [ "$KERNEL_VERSION" = "6.18" ]; then
+          echo "Skipping protected_module_names_list adjustment for kernel 6.18"
+          elif grep -q 'protected_module_names_list' BUILD.bazel 2>/dev/null; then
           sed -i '/protected_module_names_list.*gki_aarch64_protected_module_names/d' BUILD.bazel
           else
           echo "No protected_module_names_list found"

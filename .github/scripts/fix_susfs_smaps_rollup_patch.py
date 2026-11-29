@@ -106,7 +106,7 @@ def rebase_hunk(source, header, body):
     after = "".join(line[1:] for line in body if line.startswith((" ", "+")))
     if not before:
         raise SystemExit("SUSFS task_mmu: context-free hunk cannot be rebased safely")
-    scope = re.search(r"\b(show_map_vma|pagemap_read)\s*\(", header)
+    scope = re.search(r"\b(show_map_vma|show_smaps_rollup|pagemap_read)\s*\(", header)
     bounds = function_bounds(source, scope[1]) if scope else None
     if scope and bounds is None:
         raise SystemExit(f"SUSFS task_mmu: missing {scope[1]}()")
@@ -138,6 +138,29 @@ def smap_guard_edit(source, body):
     return position, position, "".join(additions)
 
 
+def rollup_patch_kind(lines, hunks):
+    additions = [line[1:].strip() for a, b in hunks
+                 for line in lines[a + 1:b] if line.startswith("+")]
+    legacy = [f"#ifdef {CONFIG}", f"if (vma->vm_file && {HIDDEN})",
+              "goto bypass_orig_flow;", f"#endif // #ifdef {CONFIG}", "",
+              f"#ifdef {CONFIG}", "bypass_orig_flow:", f"#endif // #ifdef {CONFIG}"]
+    modern = [f"#ifdef {CONFIG}", f"if (vma->vm_file && {HIDDEN})",
+              "goto bypass_orig_flow;", f"#endif // #ifdef {CONFIG}",
+              f"#ifdef {CONFIG}", "bypass_orig_flow:", f"#endif // #ifdef {CONFIG}",
+              f"#ifdef {CONFIG}", f"if (!vma->vm_file || !({HIDDEN})) {{",
+              "smap_gather_stats(vma, &mss, last_vma_end);",
+              "last_vma_end = vma->vm_end;", "}", "#else", f"#endif // #ifdef {CONFIG}"]
+    if len(hunks) != 2:
+        return None
+    if additions == legacy and any("smap_gather_stats(priv, vma, &mss);" in line
+                                   for a, b in hunks for line in lines[a:b]):
+        return "legacy"
+    if additions == modern and not any(line.startswith("-")
+                                       for a, b in hunks for line in lines[a + 1:b]):
+        return "modern"
+    return None
+
+
 def adapt_patch(kernel_dir, patch_path):
     source = (kernel_dir / TASK_MMU).read_text()
     bounds = function_bounds(source, "show_smaps_rollup")
@@ -160,23 +183,24 @@ def adapt_patch(kernel_dir, patch_path):
         print("SUSFS smaps rollup: no task_mmu.c patch section")
         return False
     start, stop, hunks = section
-    legacy = [(a, b) for a, b in hunks
-              if "show_smaps_rollup(" in lines[a]]
-    if not legacy or not any("smap_gather_stats(priv, vma, &mss);" in line
-                             for a, b in legacy for line in lines[a:b]):
-        print("SUSFS smaps rollup: no legacy walker hunks to rebase")
+    rollup_hunks = [(a, b) for a, b in hunks
+                    if "show_smaps_rollup(" in lines[a]]
+    kind = rollup_patch_kind(lines, rollup_hunks)
+    if kind is None and not any("smap_gather_stats(priv, vma, &mss);" in line
+                                for a, b in rollup_hunks for line in lines[a:b]):
+        print("SUSFS smaps rollup: no recognized walker hunks to rebase")
         return False
-    additions = [line[1:].strip() for a, b in legacy
-                 for line in lines[a + 1:b] if line.startswith("+")]
-    expected = [f"#ifdef {CONFIG}", f"if (vma->vm_file && {HIDDEN})",
-                "goto bypass_orig_flow;", f"#endif // #ifdef {CONFIG}", "",
-                f"#ifdef {CONFIG}", "bypass_orig_flow:", f"#endif // #ifdef {CONFIG}"]
-    if len(legacy) != 2 or additions != expected or len(calls) != 3:
+    if kind is None or len(calls) != 3:
         raise SystemExit("SUSFS smaps rollup: unrecognized walker or patch; no changes written")
 
     edits = []
     for a, b in hunks:
-        if (a, b) in legacy:
+        if (a, b) in rollup_hunks:
+            # Check the modern author's exact contexts before replacing its
+            # incomplete guards. Only statistics will be conditional; keep
+            # last_vma_end and lock/VMA progress in the original source flow.
+            if kind == "modern":
+                rebase_hunk(source, lines[a], lines[a + 1:b])
             continue
         if re.search(r"\bshow_smap\s*\(", lines[a]):
             edits.append(smap_guard_edit(source, lines[a + 1:b]))
@@ -323,6 +347,10 @@ def preview_section(source, section, reverse=False):
         patch.write_text(section)
         command = ["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch),
                    "--reverse" if reverse else "--forward"]
+        if reverse:
+            # Do not let GNU patch undo --reverse by guessing that an
+            # unapplied patch should be applied forwards instead.
+            command.append("--force")
         result = subprocess.run(command, cwd=root, text=True, capture_output=True)
         return target.read_text() if result.returncode == 0 else None
 
@@ -365,17 +393,22 @@ def prepare_and_apply(kernel_dir, patch_path):
     isolated_lines, context_changed = adapt_mm_hook_context(source, lines[start:stop])
     isolated = "".join(isolated_lines)
     candidate = preview_section(source, isolated)
+    validation_error = None
     if candidate is not None:
-        # Prefer an updated author's patch when it already fits this source.
-        # Validate its hooks, then apply it verbatim with zero fuzz.
-        verify_source(candidate)
-        if context_changed:
-            print("SUSFS task_mmu: removed absent mm hook include context; retaining upstream hooks")
+        # Prefer an updated author's patch only when all of its hooks pass.
+        # A known incomplete patch can still be rebased without fuzzy matching.
+        try:
+            verify_source(candidate)
+        except SystemExit as error:
+            validation_error = error
         else:
-            print("SUSFS task_mmu: upstream patch already fits; applying without adaptation")
-        apply_rebased_patch(kernel_dir, patch_path, isolated)
-        return
-    if preview_section(source, isolated, reverse=True) is not None:
+            if context_changed:
+                print("SUSFS task_mmu: removed absent mm hook include context; retaining upstream hooks")
+            else:
+                print("SUSFS task_mmu: upstream patch already fits; applying without adaptation")
+            apply_rebased_patch(kernel_dir, patch_path, isolated)
+            return
+    if candidate is None and preview_section(source, isolated, reverse=True) is not None:
         verify_source(source)
         patch_path.write_text("".join(lines[:start] + lines[stop:]))
         print("SUSFS task_mmu: upstream hooks already applied; skipping duplicate application")
@@ -384,6 +417,8 @@ def prepare_and_apply(kernel_dir, patch_path):
     if HIDDEN in bounds[2] or (helper is not None and HIDDEN in helper[2]):
         raise SystemExit("SUSFS task_mmu: source already has hooks but this patch differs; refusing duplicate insertion")
     if not adapt_patch(kernel_dir, patch_path):
+        if validation_error is not None:
+            raise validation_error
         raise SystemExit("SUSFS task_mmu: updated upstream patch does not fit; stopping before modifications")
     apply_rebased_patch(kernel_dir, patch_path)
 

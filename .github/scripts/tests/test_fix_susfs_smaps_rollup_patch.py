@@ -272,6 +272,102 @@ UPDATED_515 = SOURCE_515.replace(
 )
 
 
+# Match the Android 15 / 6.6 author's current patch and the January 2026
+# walker. The author guards only two of the three statistics calls, and
+# incorrectly makes last_vma_end conditional in the lock-contention path.
+SOURCE_66 = """static int show_smaps_rollup(struct vm_area_struct *vma)
+{
+\tstruct mem_size_stats mss = {0};
+\tunsigned long vma_start = 0, last_vma_end = 0;
+
+\tvma_start = vma->vm_start;
+\tdo {
+\t\tsmap_gather_stats(vma, &mss, 0);
+\t\tlast_vma_end = vma->vm_end;
+
+\t\t/*
+\t\t * Release mmap_lock temporarily if someone wants to
+\t\t * access it for write request.
+\t\t */
+\t\tif (contended) {
+\t\t\tunlocks++;
+\t\t\tlocks++;
+\t\t\tvma = &next_vma;
+\t\t\t/* Case 1 and 2 above */
+\t\t\tif (vma->vm_start >= last_vma_end) {
+\t\t\t\tsmap_gather_stats(vma, &mss, 0);
+\t\t\t\tlast_vma_end = vma->vm_end;
+\t\t\t\tcontinue;
+\t\t\t}
+
+\t\t\t/* Case 4 above */
+\t\t\tif (vma->vm_end > last_vma_end) {
+\t\t\t\tsmap_gather_stats(vma, &mss, last_vma_end);
+\t\t\t\tlast_vma_end = vma->vm_end;
+\t\t\t}
+\t\t}
+\t} for_each_vma(vmi, vma);
+\treported_end = last_vma_end;
+\treturn mss.total;
+}
+"""
+
+MODERN_ROLLUP_HUNKS = """@@ -1103,7 +1149,14 @@ static int show_smaps_rollup(struct seq_file *m, void *v)
+
+ \tvma_start = vma->vm_start;
+ \tdo {
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++\t\tif (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++\t\t\tgoto bypass_orig_flow;
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+ \t\tsmap_gather_stats(vma, &mss, 0);
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++bypass_orig_flow:
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+ \t\tlast_vma_end = vma->vm_end;
+
+ \t\t/*
+@@ -1169,8 +1222,15 @@ static int show_smaps_rollup(struct seq_file *m, void *v)
+
+ \t\t\t/* Case 4 above */
+ \t\t\tif (vma->vm_end > last_vma_end) {
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++\t\t\t\tif (!vma->vm_file || !(SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))) {
++\t\t\t\t\tsmap_gather_stats(vma, &mss, last_vma_end);
++\t\t\t\t\tlast_vma_end = vma->vm_end;
++\t\t\t\t}
++#else
+ \t\t\t\tsmap_gather_stats(vma, &mss, last_vma_end);
+ \t\t\t\tlast_vma_end = vma->vm_end;
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+ \t\t\t}
+ \t\t}
+ \t} for_each_vma(vmi, vma);
+""".replace("\n\n", "\n \n")
+
+MODERN_SMAP_SOURCE = SMAP_SOURCE.replace(
+    "struct mem_size_stats mss = {};", "struct mem_size_stats mss;",
+).replace(
+    "\tif (!vma_pages(vma))", "\tmemset(&mss, 0, sizeof(mss));\n\n\tif (!vma_pages(vma))",
+)
+
+MODERN_SMAP_HUNK = """@@ -1040,6 +1079,13 @@ static int show_smap(struct seq_file *m, void *v)
+ \tstruct vm_area_struct *vma = v;
+ \tstruct mem_size_stats mss;
+
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++\tif (vma->vm_file) {
++\t\tif (SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++\t\t\treturn 0;
++\t}
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
++
+ \tmemset(&mss, 0, sizeof(mss));
+
+ \tif (!vma_data_pages(vma))
+""".replace("\n\n", "\n \n")
+
+
 class RollupPatchTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -430,6 +526,71 @@ class RollupPatchTest(unittest.TestCase):
         self.assertIn("skipping duplicate", self.prepare())
         self.assertEqual(self.source.read_text(), updated)
         self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+
+    def test_modern_66_patch_rebases_padding_and_preserves_vma_progress(self):
+        original = MODERN_SMAP_SOURCE + SOURCE_66 + OPEN_SOURCE + PAGEMAP_SOURCE
+        header = PATCH.split("@@ ", 1)[0]
+        upstream = header + MODERN_SMAP_HUNK + MODERN_ROLLUP_HUNKS + PAGEMAP_HUNKS
+        self.source.write_text(original)
+        self.patch.write_text(OTHER_PATCH + upstream)
+        self.assertIsNone(rollup.preview_section(original, upstream))
+        self.prepare()
+        fixed = self.source.read_text()
+        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+        self.assertIn(OPEN_SOURCE, fixed)
+        self.assertIn("vma = vma_lookup(mm, start_vaddr);", fixed)
+        self.assertIn("if (!vma_pages(vma))", fixed)
+        self.assertNotIn("bypass_orig_flow", fixed[:fixed.index("static ssize_t pagemap_read")])
+        self.assertEqual(fixed.count("!(SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))"), 3)
+        self.assertFalse(list(self.root.rglob("*.rej")))
+        if not shutil.which("clang"):
+            self.skipTest("clang is required for the behavior check")
+        check = self.root / "check.c"
+        check.write_text(PREAMBLE + "#include <string.h>\n"
+                         "#define vma_pages(vma) ((vma)->vm_end - (vma)->vm_start)\n"
+                         "#define for_each_vma(vmi, vma) while (0)\n" +
+                         fixed[:fixed.index("static ssize_t pagemap_read")] + MAIN)
+        for enabled in (False, True):
+            command = ["clang", "-std=gnu11", "-Werror", "-Wlogical-op-parentheses",
+                       str(check), "-o", str(self.root / "check")]
+            if enabled:
+                command.append("-DCONFIG_KSU_SUSFS_SUS_MAP")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(subprocess.run([str(self.root / "check")]).returncode, 0)
+
+    def test_modern_66_hooks_are_rebased_even_when_author_context_fits(self):
+        header = PATCH.split("@@ ", 1)[0]
+        upstream = header + MODERN_ROLLUP_HUNKS
+        self.source.write_text(SOURCE_66)
+        self.patch.write_text(upstream + OTHER_PATCH)
+        author_result = rollup.preview_section(SOURCE_66, upstream)
+        self.assertIsNotNone(author_result)
+        self.assertIsNone(rollup.preview_section(SOURCE_66, upstream, reverse=True))
+        with self.assertRaises(SystemExit):
+            rollup.verify_source(author_result)
+        self.prepare()
+        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+        fixed = self.source.read_text()
+        self.assertEqual(fixed.count("!(SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))"), 3)
+        self.assertNotIn("bypass_orig_flow", fixed)
+        rollup.verify_source(fixed)
+
+    def test_modern_66_unknown_edits_stop_before_modifications(self):
+        header = PATCH.split("@@ ", 1)[0]
+        for hunks in (
+            MODERN_ROLLUP_HUNKS.replace("last_vma_end = vma->vm_end;\n+", "last_vma_end = 0;\n+"),
+            MODERN_ROLLUP_HUNKS.replace("goto bypass_orig_flow;", "goto new_flow;"),
+            MODERN_ROLLUP_HUNKS.replace("#ifdef CONFIG_KSU_SUSFS_SUS_MAP", "#ifndef CONFIG_KSU_SUSFS_SUS_MAP"),
+        ):
+            with self.subTest(hunks=hunks):
+                upstream = header + hunks
+                self.source.write_text(SOURCE_66)
+                self.patch.write_text(upstream)
+                with self.assertRaises(SystemExit):
+                    self.prepare()
+                self.assertEqual(self.source.read_text(), SOURCE_66)
+                self.assertEqual(self.patch.read_text(), upstream)
 
     def test_updated_author_can_filter_in_helper_instead_of_call_sites(self):
         helper = """static void smap_gather_stats(struct vm_area_struct *vma,

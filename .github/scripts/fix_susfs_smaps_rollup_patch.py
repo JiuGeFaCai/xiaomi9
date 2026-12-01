@@ -101,6 +101,32 @@ def adapt_mm_hook_context(source, lines):
     return updated, changed
 
 
+def adapt_smap_padding_context(source, lines):
+    """Match the upstream show_smap hunk on 5.10 trees without VMA padding."""
+    smap = function_bounds(source, "show_smap")
+    stats_line = "\tsmap_gather_stats(vma, &mss, 0);\n"
+    memset_line = "\tmemset(&mss, 0, sizeof(mss));\n"
+    if smap is None or smap[2].count(memset_line + "\n" + stats_line) != 1:
+        return lines, False
+
+    expected = [
+        " \tstruct vm_area_struct *vma = v;\n",
+        " \tstruct mem_size_stats mss;\n",
+        " \n",
+        *("+" + line for line in SMAP_GUARD),
+        " " + memset_line,
+        " \n",
+        " \tif (!vma_pages(vma))\n",
+    ]
+    _, _, hunks = patch_section(lines)
+    for start, end in hunks:
+        if "show_smap(" in lines[start] and lines[start + 1:end] == expected:
+            updated = list(lines)
+            updated[end - 1] = " " + stats_line
+            return updated, True
+    return lines, False
+
+
 def rebase_hunk(source, header, body):
     before = "".join(line[1:] for line in body if line.startswith((" ", "-")))
     after = "".join(line[1:] for line in body if line.startswith((" ", "+")))
@@ -390,7 +416,8 @@ def prepare_and_apply(kernel_dir, patch_path):
     if not has_modern_walker(bounds):
         raise SystemExit("SUSFS task_mmu: unknown upstream statistics walker; no changes written")
     start, stop, _ = section
-    isolated_lines, context_changed = adapt_mm_hook_context(source, lines[start:stop])
+    isolated_lines, mm_context_changed = adapt_mm_hook_context(source, lines[start:stop])
+    isolated_lines, padding_context_changed = adapt_smap_padding_context(source, isolated_lines)
     isolated = "".join(isolated_lines)
     candidate = preview_section(source, isolated)
     validation_error = None
@@ -402,9 +429,11 @@ def prepare_and_apply(kernel_dir, patch_path):
         except SystemExit as error:
             validation_error = error
         else:
-            if context_changed:
+            if mm_context_changed:
                 print("SUSFS task_mmu: removed absent mm hook include context; retaining upstream hooks")
-            else:
+            if padding_context_changed:
+                print("SUSFS task_mmu: adapted show_smap context for a kernel without VMA padding")
+            if not (mm_context_changed or padding_context_changed):
                 print("SUSFS task_mmu: upstream patch already fits; applying without adaptation")
             apply_rebased_patch(kernel_dir, patch_path, isolated)
             return

@@ -658,6 +658,38 @@ class RollupPatchTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(subprocess.run([str(self.root / "check")]).returncode, 0)
 
+    def test_510_author_hooks_apply_without_vma_padding(self):
+        upstream_source = MODERN_SMAP_SOURCE + SOURCE_515 + OPEN_SOURCE
+        guard = "".join(rollup.SMAP_GUARD)
+        upstream_fixed = MODERN_SMAP_SOURCE.replace(
+            "\tmemset(&mss, 0, sizeof(mss));", guard + "\tmemset(&mss, 0, sizeof(mss));",
+        ) + UPDATED_515 + OPEN_SOURCE
+        rollup_patch = self.upstream_patch(upstream_source, MODERN_SMAP_SOURCE + UPDATED_515 + OPEN_SOURCE)
+        header, _, rollup_hunks = rollup_patch.partition("@@ ")
+        smap_hunk = MODERN_SMAP_HUNK.replace("-1040,6 +1079,13", "-3,6 +3,13").replace(
+            "vma_data_pages(vma)", "vma_pages(vma)",
+        )
+        upstream_patch = header + smap_hunk + "@@ " + rollup_hunks
+
+        def without_padding(source):
+            return source.replace("\tif (!vma_pages(vma))\n\t\tgoto show_pad;\n\n", "").replace(
+                "show_pad:\n\treturn 0;\n", "",
+            )
+
+        original = without_padding(upstream_source)
+        expected = without_padding(upstream_fixed)
+        self.source.write_text(original)
+        self.patch.write_text(upstream_patch + OTHER_PATCH)
+        self.assertIsNone(rollup.preview_section(original, upstream_patch))
+        self.prepare()
+        self.assertEqual(self.source.read_text(), expected)
+        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+        self.assertFalse(list(self.root.rglob("*.rej")))
+        self.patch.write_text(upstream_patch + OTHER_PATCH)
+        self.assertIn("skipping duplicate", self.prepare())
+        self.assertEqual(self.source.read_text(), expected)
+        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+
     def test_515_goto_cannot_skip_progress_and_disabled_guards_are_rejected(self):
         for updated in (
             UPDATED_515.replace(

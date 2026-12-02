@@ -62,11 +62,6 @@ on:
         description: "自定义构建时间 (输入F使用当前UTC时间，输入-1关闭)"
         required: false
         default: "Sun Jun 15 14:56:02 UTC 2025"
-      LSM:
-        type: boolean
-        description: "是否启用关键分区写入保护模块(BBG)？"
-        required: true
-        default: false
       ZRAM:
         type: boolean
         description: "是否启用添加更多的ZRAM算法？"
@@ -87,6 +82,11 @@ on:
         type: boolean
         required: false
         default: false
+      enable_6_12_btf_patch:
+        description: "修复 6.12 BTF 兼容性问题"
+        type: boolean
+        required: false
+        default: false
       xiaomi_backport:
         description: "启用小米系 6.6 回移补丁（erofs fsoffset + f2fs fault_report，红米请勿启用）"
         required: false
@@ -99,11 +99,6 @@ on:
         type: boolean
       enable_oneplus:
         description: "是否启用一加开机补丁"
-        required: false
-        default: false
-        type: boolean
-      enable_lsm:
-        description: "lsm"
         required: false
         default: false
         type: boolean
@@ -1124,7 +1119,7 @@ jobs:
           done
           
       - name: Checkout sturdy-journey patches
-        if: ${{ inputs.enable_oneplus || inputs.enable_lsm || inputs.enable_6_18_patch || inputs.enable_6_18_btf_patch }}
+        if: ${{ inputs.enable_oneplus || inputs.enable_6_18_patch || inputs.enable_6_18_btf_patch || inputs.enable_6_12_btf_patch }}
         uses: actions/checkout@v4
         with:
           repository: JiuGeFaCai/sturdy-journey
@@ -1146,6 +1141,13 @@ jobs:
           cp ../sturdy-journey/btf-compat-6.18.patch .
           patch --batch --forward -p1 < btf-compat-6.18.patch
 
+      - name: 应用 6.12 BTF 兼容补丁
+        if: ${{ inputs.enable_6_12_btf_patch }}
+        working-directory: kernel_workspace/common
+        run: |
+          cp ../sturdy-journey/btf-compat-6.12.patch .
+          patch --batch --forward -p1 < btf-compat-6.12.patch
+
       - name: oneplus
         if: ${{inputs.enable_oneplus }}
         run: |
@@ -1153,14 +1155,6 @@ jobs:
          cp ./sturdy-journey/fix.patch ./common/
          cd ./common
          patch -p1 -F 3 < fix.patch
-
-      - name: lsm
-        if: ${{inputs.enable_lsm }}
-        run: |
-         cd kernel_workspace
-         cp ./sturdy-journey/lsm.patch ./common/
-         cd ./common
-         patch -p1 -F 3 < lsm.patch
 
       - name: Kernel Version Handling
         shell: bash
@@ -1228,15 +1222,6 @@ jobs:
             echo "Patching unicode!"
             patch -p1 --forward < "unicode_bypass_fix_6.1+.patch"
           fi
-
-      - name: Apply LSM_BBG
-        if: ${{ github.event.inputs.LSM == 'true' }}
-        run: |
-          cd kernel_workspace/common
-          echo "正在启用内核级基带保护支持…"
-          curl -LSs https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh | bash
-          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' ./security/Kconfig
-
 
       - name: Apply ZRAM
         if: ${{ github.event.inputs.ZRAM == 'true' }}
@@ -1345,12 +1330,6 @@ jobs:
             echo "CONFIG_KALLSYMS_ALL=y" >> "$CONFIG_FILE"
             echo "CONFIG_HEADERS_INSTALL=y" >> "$CONFIG_FILE"
           fi
-
-          # LSM配置*
-          if [ "${{ github.event.inputs.LSM }}" = "true" ]; then
-            echo "CONFIG_BBG=y" >> "$CONFIG_FILE"
-          fi
-
 
           # SUSFS配置
           if [ "$KSU_SUSFS_ENABLED" = "true" ]; then

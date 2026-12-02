@@ -100,11 +100,11 @@ jobs:
       CCACHE_HARDLINK: "true"
       TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
     steps:
-      - name: Ensure 4 GiB swap
+      - name: Ensure 8 GiB swap
         shell: bash
         run: |
           set -euo pipefail
-          SWAP_TARGET_MB=4096
+          SWAP_TARGET_MB=8192
           SWAP_CURRENT_MB=$(awk '/^SwapTotal:/ {print int($2 / 1024)}' /proc/meminfo)
           if [ "$SWAP_CURRENT_MB" -lt "$SWAP_TARGET_MB" ]; then
             SWAP_EXTRA_MB=$((SWAP_TARGET_MB - SWAP_CURRENT_MB))

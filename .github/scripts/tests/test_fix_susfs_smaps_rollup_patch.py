@@ -658,7 +658,7 @@ class RollupPatchTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(subprocess.run([str(self.root / "check")]).returncode, 0)
 
-    def test_510_author_hooks_apply_without_vma_padding(self):
+    def test_510_author_hooks_apply_across_vma_padding_variants(self):
         upstream_source = MODERN_SMAP_SOURCE + SOURCE_515 + OPEN_SOURCE
         guard = "".join(rollup.SMAP_GUARD)
         upstream_fixed = MODERN_SMAP_SOURCE.replace(
@@ -676,19 +676,28 @@ class RollupPatchTest(unittest.TestCase):
                 "show_pad:\n\treturn 0;\n", "",
             )
 
-        original = without_padding(upstream_source)
-        expected = without_padding(upstream_fixed)
-        self.source.write_text(original)
-        self.patch.write_text(upstream_patch + OTHER_PATCH)
-        self.assertIsNone(rollup.preview_section(original, upstream_patch))
-        self.prepare()
-        self.assertEqual(self.source.read_text(), expected)
-        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
-        self.assertFalse(list(self.root.rglob("*.rej")))
-        self.patch.write_text(upstream_patch + OTHER_PATCH)
-        self.assertIn("skipping duplicate", self.prepare())
-        self.assertEqual(self.source.read_text(), expected)
-        self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+        def with_padding_helpers(source):
+            return source.replace(
+                "\tstruct vm_area_struct *vma = v;\n",
+                "\tstruct vm_area_struct *pad_vma = get_pad_vma(v);\n"
+                "\tstruct vm_area_struct *vma = get_data_vma(v);\n",
+            )
+
+        for adapt_source in (without_padding, with_padding_helpers):
+            with self.subTest(variant=adapt_source.__name__):
+                original = adapt_source(upstream_source)
+                expected = adapt_source(upstream_fixed)
+                self.source.write_text(original)
+                self.patch.write_text(upstream_patch + OTHER_PATCH)
+                self.assertIsNone(rollup.preview_section(original, upstream_patch))
+                self.assertIn("VMA padding context", self.prepare())
+                self.assertEqual(self.source.read_text(), expected)
+                self.assertEqual(self.patch.read_text(), OTHER_PATCH)
+                self.assertFalse(list(self.root.rglob("*.rej")))
+                self.patch.write_text(upstream_patch + OTHER_PATCH)
+                self.assertIn("skipping duplicate", self.prepare())
+                self.assertEqual(self.source.read_text(), expected)
+                self.assertEqual(self.patch.read_text(), OTHER_PATCH)
 
     def test_515_goto_cannot_skip_progress_and_disabled_guards_are_rejected(self):
         for updated in (

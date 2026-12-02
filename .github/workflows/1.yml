@@ -24,6 +24,13 @@ on:
         description: "内核版本"
         required: true
         default: '6.1'
+      page_size:
+        description: "ARM64 内核页大小"
+        type: choice
+        default: '4k'
+        options:
+          - '4k'
+          - '16k'
       ksu_variant:
         description: "KernelSU 变体（SukiSU=Nova/旧版 Ultra，FinaSU，ksunext=Next，ksu=官方，none=不集成）"
         type: choice
@@ -133,6 +140,8 @@ jobs:
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_NOHASHDIR: "true"
       CCACHE_HARDLINK: "true"
+      KERNEL_PAGE_SIZE: ${{ inputs.page_size || '4k' }}
+      ARTIFACT_PAGE_SIZE_SUFFIX: ${{ inputs.page_size == '16k' && '-16k' || '' }}
       TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
     steps:
       - name: Ensure 8 GiB swap
@@ -221,6 +230,18 @@ jobs:
           repo --trace sync -c -j"$(nproc --all)" --no-tags --fail-fast
 
           rm common/android/abi_gki_protected_exports_* || echo "No protected exports!"
+
+      - name: Check 16 KB Kleaf support
+        if: ${{ inputs.page_size == '16k' }}
+        working-directory: kernel_workspace
+        shell: bash
+        run: |
+          if [ ! -x tools/bazel ] ||
+             ! grep -Eq '^[[:space:]]*build[[:space:]]+--flag_alias=page_size=' \
+               build/kernel/kleaf/bazelrc/flags.bazelrc 2>/dev/null; then
+            echo "::error::当前源码的 Kleaf 缺少 --page_size，请更换 ci_VERSION 或 CI_BUILD_ID"
+            exit 1
+          fi
 
       - name: 应用小米系开机兼容补丁(erofs fsoffset + f2fs fault_report)
         if: inputs.xiaomi_backport
@@ -1476,22 +1497,26 @@ jobs:
           CI_BUILD_NUMBER: ${{ inputs.use_ci_build_number && steps.kernel_source.outputs.ci_build_id || '' }}
         run: |
           cd kernel_workspace
-          if [ -e build/build.sh ]; then
+          if [ "$KERNEL_PAGE_SIZE" = "4k" ] && [ -e build/build.sh ]; then
             if [ -n "$CI_BUILD_NUMBER" ]; then
               BUILD_NUMBER="$CI_BUILD_NUMBER" LTO=thin BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
             else
               LTO=thin BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
             fi
           else
+            PAGE_SIZE_FLAGS=()
+            if [ "$KERNEL_PAGE_SIZE" = "16k" ]; then
+              PAGE_SIZE_FLAGS+=(--page_size=16k)
+            fi
             if grep -q "pkg_install" common/BUILD.bazel; then
               DIST_ARG="--destdir=dist"
             else
               DIST_ARG="--dist_dir=dist"
             fi
             if [ -n "$CI_BUILD_NUMBER" ]; then
-              BUILD_NUMBER="$CI_BUILD_NUMBER" tools/bazel run --jobs="$(nproc)" --make_jobs="$(nproc)" --config=stamp --config=fast //common:kernel_aarch64_dist -- "$DIST_ARG"
+              BUILD_NUMBER="$CI_BUILD_NUMBER" tools/bazel run --jobs="$(nproc)" --make_jobs="$(nproc)" --config=stamp --config=fast "${PAGE_SIZE_FLAGS[@]}" //common:kernel_aarch64_dist -- "$DIST_ARG"
             else
-              tools/bazel run --jobs="$(nproc)" --make_jobs="$(nproc)" --config=fast --config=stamp //common:kernel_aarch64_dist -- "$DIST_ARG"
+              tools/bazel run --jobs="$(nproc)" --make_jobs="$(nproc)" --config=fast --config=stamp "${PAGE_SIZE_FLAGS[@]}" //common:kernel_aarch64_dist -- "$DIST_ARG"
             fi
           fi
 
@@ -1499,7 +1524,7 @@ jobs:
         run: |
          set -euo pipefail
          OUTDIR="$GITHUB_WORKSPACE/kernel_workspace/out/${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}/dist"
-         if [ ! -f "$OUTDIR/Image" ]; then
+         if [ "$KERNEL_PAGE_SIZE" = "16k" ] || [ ! -f "$OUTDIR/Image" ]; then
            OUTDIR="$GITHUB_WORKSPACE/kernel_workspace/dist"
          fi
          if [ ! -f "$OUTDIR/Image" ]; then
@@ -1532,6 +1557,23 @@ jobs:
            echo "KPM 未启用，跳过内核修补"
          fi
 
+         if [ "$KERNEL_PAGE_SIZE" = "16k" ]; then
+           python3 - "$OUTDIR/Image" <<'PYTHON'
+         import sys
+
+         with open(sys.argv[1], "rb") as image:
+             header = image.read(64)
+         if len(header) != 64 or header[56:60] != b"ARM\x64":
+             raise SystemExit("::error::Image 缺少有效的 ARM64 镜像头")
+         flags = int.from_bytes(header[24:32], "little")
+         page_sizes = {1: "4 KB", 2: "16 KB", 3: "64 KB"}
+         page_size = page_sizes.get((flags >> 1) & 0b11, "未声明")
+         if page_size != "16 KB":
+             raise SystemExit(f"::error::Image 页大小为 {page_size}，期望 16 KB")
+         print(f"ARM64 Image 页大小为 {page_size}")
+         PYTHON
+         fi
+
          cd "$GITHUB_WORKSPACE"
          mkdir -p output
          cp "$OUTDIR/Image" ./output/
@@ -1546,11 +1588,11 @@ jobs:
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4
         with:
-         name: ${{ env.KSUVARIANT }}_${{ env.KSUVER }}_${{ github.event.inputs.ANDROID_VERSION }}-(${{ env.TKERNEL_VERSION }})
+         name: ${{ env.KSUVARIANT }}_${{ env.KSUVER }}_${{ github.event.inputs.ANDROID_VERSION }}-(${{ env.TKERNEL_VERSION }})${{ env.ARTIFACT_PAGE_SIZE_SUFFIX }}
          path: ./AnyKernel3/*
          
       - name: Upload Image
         uses: actions/upload-artifact@v4
         with:
-         name: Image
+         name: Image${{ env.ARTIFACT_PAGE_SIZE_SUFFIX }}
          path: ./output/*

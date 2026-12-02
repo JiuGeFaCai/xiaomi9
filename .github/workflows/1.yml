@@ -83,7 +83,7 @@ on:
         required: false
         default: false
       enable_6_18_btf_patch:
-        description: "修复 6.18 HMBird BTF 兼容性问题"
+        description: "修复 6.18 BTF 兼容性问题"
         type: boolean
         required: false
         default: false
@@ -1139,12 +1139,12 @@ jobs:
           cp ../sturdy-journey/gki-module-sig-compat-6.18.patch .
           patch --batch --forward -p1 < gki-module-sig-compat-6.18.patch
 
-      - name: 应用 6.18 HMBird BTF 兼容补丁
+      - name: 应用 6.18 BTF 兼容补丁
         if: ${{ inputs.enable_6_18_btf_patch }}
         working-directory: kernel_workspace/common
         run: |
-          cp ../sturdy-journey/hmbird-btf-compat-6.18.patch .
-          patch --batch --forward -p1 < hmbird-btf-compat-6.18.patch
+          cp ../sturdy-journey/btf-compat-6.18.patch .
+          patch --batch --forward -p1 < btf-compat-6.18.patch
 
       - name: oneplus
         if: ${{inputs.enable_oneplus }}

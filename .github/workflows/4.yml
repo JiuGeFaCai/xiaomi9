@@ -248,6 +248,7 @@ jobs:
               KSU_NAME=SukiSU
               echo "添加 SukiSU..."
               curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s -- "$KSU_REF"
+              python3 "$GITHUB_WORKSPACE/.github/scripts/fix_sukisu_avc.py" "$PWD/common"
               ;;
             "BakaSU")
               KSU_DIR=KernelSU

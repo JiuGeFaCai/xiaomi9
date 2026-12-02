@@ -1411,7 +1411,8 @@ jobs:
             sed -i 's|^    protected_modules = \[mod for mod in all_gki_modules if mod not in unprotected_modules\]$|    # protected_modules = [mod for mod in all_gki_modules if mod not in unprotected_modules]\n    protected_modules = []|' modules.bzl
           fi
           
-          git add -A && git commit -a -m "BUILD Kernel"
+          # git add -A && git commit -a -m "BUILD Kernel"
+          sed -i 's/-dirty//' ./scripts/setlocalversion
 
       # 自定义内核后缀（GKI 结构：kernel_workspace/common）
       - name: Custom Kernel Suffix if set

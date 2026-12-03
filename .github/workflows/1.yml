@@ -1166,8 +1166,7 @@ jobs:
         if: ${{ inputs.enable_6_12_btf_patch }}
         working-directory: kernel_workspace/common
         run: |
-          cp ../sturdy-journey/btf-compat-6.12.patch .
-          patch --batch --forward -p1 < btf-compat-6.12.patch
+          git apply -p1 ../sturdy-journey/btf-compat-6.12.patch
 
       - name: oneplus
         if: ${{inputs.enable_oneplus }}

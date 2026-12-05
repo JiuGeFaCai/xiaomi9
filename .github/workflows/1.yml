@@ -624,6 +624,21 @@ jobs:
            # task_mmu.c 整体按当前源码重建并零模糊应用，失败立即停止。
            python3 "$GITHUB_WORKSPACE/.github/scripts/fix_susfs_smaps_rollup_patch.py" "$PWD" "$SUSFS_PATCH" --apply
            patch --batch -p1 -F 3 < "$SUSFS_PATCH" || true
+           # The SUSFS kallsyms hunk can introduce a loop without declaring its iterator.
+           python3 - <<'PYTHON'
+           from pathlib import Path
+           import re
+
+           path = Path("scripts/kallsyms.c")
+           source = path.read_text()
+           signature = "static bool is_ignored_symbol(const char *name, char type)\n{\n"
+           before_function, header, rest = source.partition(signature)
+           body = rest.split("\n}", 1)[0]
+           before_loop, loop, _ = body.partition("\t\tfor (p = ksu_susfs_prefixes; *p; p++)")
+           if header and loop and not re.search(r"\bchar\s*\*\s*const\s*\*\s*p\b", before_loop):
+               path.write_text(before_function + header + "\tconst char * const *p;\n" + rest)
+               print("SUSFS kallsyms: declared the missing prefix iterator")
+           PYTHON
            python3 "$GITHUB_WORKSPACE/.github/scripts/fix_susfs_pagemap.py" "$PWD"
            python3 "$GITHUB_WORKSPACE/.github/scripts/fix_susfs_smaps_rollup_patch.py" "$PWD" --verify
 

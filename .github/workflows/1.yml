@@ -79,11 +79,6 @@ on:
         required: false
         default: false
         type: boolean
-      enable_6_18_patch:
-        description: "修补 6.18 支持（GKI 模块签名兼容补丁）"
-        type: boolean
-        required: false
-        default: false
       enable_6_18_btf_patch:
         description: "修复 6.18 BTF 兼容性问题"
         type: boolean
@@ -1155,20 +1150,13 @@ jobs:
           done
           
       - name: Checkout sturdy-journey patches
-        if: ${{ inputs.enable_oneplus || inputs.enable_6_18_patch || inputs.enable_6_18_btf_patch || inputs.enable_6_12_btf_patch }}
+        if: ${{ inputs.enable_oneplus || inputs.enable_6_18_btf_patch || inputs.enable_6_12_btf_patch }}
         uses: actions/checkout@v4
         with:
           repository: JiuGeFaCai/sturdy-journey
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: kernel_workspace/sturdy-journey
           persist-credentials: false
-
-      - name: 应用 6.18 GKI 模块签名兼容补丁
-        if: ${{ inputs.enable_6_18_patch }}
-        working-directory: kernel_workspace/common
-        run: |
-          cp ../sturdy-journey/gki-module-sig-compat-6.18.patch .
-          patch --batch --forward -p1 < gki-module-sig-compat-6.18.patch
 
       - name: 应用 6.18 BTF 兼容补丁
         if: ${{ inputs.enable_6_18_btf_patch }}
@@ -1498,6 +1486,16 @@ jobs:
             fi
           fi
    
+      - name: 修复 6.18 GKI 模块签名兼容性
+        if: ${{ startsWith(env.TKERNEL_VERSION, '6.18.') }}
+        working-directory: kernel_workspace/common
+        shell: bash
+        run: |
+          # 取消导出符号的默认保护标记，使原厂模块可以引用对应符号。
+          sed -i '/default_symbol_protected_status = true;/d' scripts/mod/modpost.c
+          # 移除生成受保护导出清单的配置，使原厂模块可以导出对应符号。
+          sed -i '/^[[:space:]]*protected_module_names_list[[:space:]]*=[[:space:]]*":gki_[a-z0-9_]*_protected_module_names",[[:space:]]*$/d' BUILD.bazel
+
       - name: Commit kernel changes
         working-directory: kernel_workspace/common
         run: |

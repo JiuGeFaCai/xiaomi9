@@ -1,0 +1,124 @@
+name: 清理工作流运行记录
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_name:
+        type: choice
+        description: '清理的工作流名称'
+        required: true
+        default: 'OnePlus SM8750 Build SuKiSu SUSFS'
+        options:
+          - GKI Build SuKiSu SUSFS
+          - OnePlus Build SuKiSu SUSFS
+          - OnePlus SM8750 Build SuKiSu SUSFS
+          - 清理工作流运行记录
+      count:
+        description: '最多删除的符合条件的运行记录数（非负整数）'
+        required: false
+        default: '50'
+      delete_failed:
+        description: '删除失败的运行记录？'
+        required: false
+        type: boolean
+        default: true
+      delete_success:
+        description: '删除成功的运行记录？'
+        required: false
+        type: boolean
+        default: false
+      delete_cancelled:
+        description: '删除已取消的运行记录？'
+        required: false
+        type: boolean
+        default: true
+      reverse_order:
+        description: '从旧到新开始清理？'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 清理所选工作流的运行记录
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COUNT: ${{ inputs.count }}
+          DELETE_FAILED: ${{ inputs.delete_failed }}
+          DELETE_SUCCESS: ${{ inputs.delete_success }}
+          DELETE_CANCELLED: ${{ inputs.delete_cancelled }}
+          REVERSE_ORDER: ${{ inputs.reverse_order }}
+          WORKFLOW_NAME: ${{ inputs.workflow_name }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$COUNT" =~ ^[0-9]+$ ]]; then
+            echo "::error::count 必须是非负整数"
+            exit 1
+          fi
+
+          case "$WORKFLOW_NAME" in
+            "GKI Build SuKiSu SUSFS") workflow_file=1.yml ;;
+            "OnePlus Build SuKiSu SUSFS") workflow_file=2.yml ;;
+            "OnePlus SM8750 Build SuKiSu SUSFS") workflow_file=3.yml ;;
+            "清理工作流运行记录") workflow_file=delete.yml ;;
+            *)
+              echo "::error::无效的工作流选项"
+              exit 1
+              ;;
+          esac
+
+          echo "获取 $workflow_file 的运行记录"
+          run_ids=$(
+            gh api --paginate "repos/$REPO/actions/workflows/$workflow_file/runs?per_page=100" |
+              jq -sr \
+                --arg current_run "$CURRENT_RUN_ID" \
+                --argjson limit "$COUNT" \
+                --argjson failed "$DELETE_FAILED" \
+                --argjson successful "$DELETE_SUCCESS" \
+                --argjson cancelled "$DELETE_CANCELLED" \
+                --argjson oldest_first "$REVERSE_ORDER" '
+                  [
+                    .[].workflow_runs[]
+                    | select(.status == "completed" and (.id | tostring) != $current_run)
+                    | select(
+                        ($failed and .conclusion == "failure")
+                        or ($successful and .conclusion == "success")
+                        or ($cancelled and .conclusion == "cancelled")
+                      )
+                  ]
+                  | unique_by(.id)
+                  | sort_by((.run_started_at // .created_at), .id)
+                  | if $oldest_first then . else reverse end
+                  | .[:$limit][].id
+                '
+          )
+
+          deleted=0
+          failed_ids=()
+          while IFS= read -r run_id; do
+            [[ -n "$run_id" ]] || continue
+            if gh api --method DELETE "repos/$REPO/actions/runs/$run_id"; then
+              echo "已删除运行记录 $run_id"
+              ((deleted += 1))
+            else
+              failed_ids+=("$run_id")
+            fi
+            # 批量删除时遵循 GitHub API 的写请求间隔建议。
+            sleep 1
+          done <<< "$run_ids"
+
+          echo "成功删除 $deleted 条，失败 ${#failed_ids[@]} 条。"
+          if ((${#failed_ids[@]} > 0)); then
+            echo "::error::删除失败的运行 ID 为 ${failed_ids[*]}"
+            exit 1
+          fi

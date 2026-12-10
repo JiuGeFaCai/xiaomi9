@@ -99,7 +99,7 @@ jobs:
       # 一个机型失败时，不取消其他机型正在进行的缓存刷新。
       fail-fast: false
       matrix:
-        FEIL: ["oneplus_13", "oneplus_13_b", "oneplus_ace5_pro", "oneplus_ace5_pro_b","oneplus_13t", "oneplus_13t_b", "oneplus_pad_2_pro", "oneplus_pad_2_pro_b", "oneplus_ace5_ultra", "oneplus_ace5_ultra_b", "oneplus_ace_6"]
+        FEIL: ["oneplus_ace5_ultra_b"]
             
     runs-on: ${{ github.event.inputs.BUILD_RUN }}
     env:

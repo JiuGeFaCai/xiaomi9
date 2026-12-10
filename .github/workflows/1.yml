@@ -94,6 +94,11 @@ on:
         required: false
         default: false
         type: boolean
+      trust_dada_os4_module_cert:
+        description: "小米 15（dada）OS4.0.4.0 原厂 system_dlkm 模块签名兼容"
+        type: boolean
+        required: false
+        default: false
       enable_wifi_bluetooth_fix:
         description: "是否启用 6.6 WiFi/蓝牙兼容性修复（三星 + 小米）"
         required: false
@@ -1533,6 +1538,17 @@ jobs:
           # 移除生成受保护导出清单的配置，使原厂模块可以导出对应符号。
           sed -i '/^[[:space:]]*protected_module_names_list[[:space:]]*=[[:space:]]*":gki_[a-z0-9_]*_protected_module_names",[[:space:]]*$/d' BUILD.bazel
 
+      - name: 内置 Xiaomi 15 OS4.0.4.0 模块证书
+        if: ${{ inputs.trust_dada_os4_module_cert }}
+        working-directory: kernel_workspace/common
+        shell: bash
+        run: |
+          set -euo pipefail
+          cert=dada-os4.0.4.0-module-signing.pem
+          install -m 644 "$GITHUB_WORKSPACE/kernel_patches/xiaomi/$cert" "certs/$cert"
+          scripts/config --file arch/arm64/configs/gki_defconfig \
+            --set-str SYSTEM_TRUSTED_KEYS "certs/$cert"
+
       - name: Commit kernel changes
         working-directory: kernel_workspace/common
         run: |
@@ -1633,6 +1649,20 @@ jobs:
            cd ./AnyKernel3
            wget https://github.com/cctv18/KPatch-Next/releases/latest/download/kpn.zip
          fi
+
+      - name: 验证 Xiaomi 15 OS4.0.4.0 模块证书
+        if: ${{ inputs.trust_dada_os4_module_cert }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl x509 -in kernel_patches/xiaomi/dada-os4.0.4.0-module-signing.pem -outform DER |
+            python3 -c '
+          from pathlib import Path
+          import sys
+
+          if sys.stdin.buffer.read() not in Path("output/Image").read_bytes():
+              raise SystemExit("::error::Image 中缺少 Xiaomi 15 OS4.0.4.0 模块证书")
+          '
 
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4

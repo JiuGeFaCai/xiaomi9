@@ -545,8 +545,45 @@ jobs:
            cp -r SukiSU_patch/other/zram/lz4k_oplus ./common/lib/
           fi
 
+      - name: Checkout SUSFS for Android 17 GKI 6.18
+        if: ${{ env.KSU_SUSFS_ENABLED == 'true' && inputs.ANDROID_VERSION == 'android17' && inputs.KERNEL_VERSION == '6.18' }}
+        uses: actions/checkout@v4
+        with:
+          repository: JiuGeFaCai/susfs4ksu-6.18
+          ref: ${{ inputs.sus_enable && inputs.sus_version || 'gki-android17-6.18' }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: kernel_workspace/susfs4ksu
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Apply SUSFS for Android 17 GKI 6.18
+        if: ${{ env.KSU_SUSFS_ENABLED == 'true' && inputs.KERNEL_VERSION == '6.18' }}
+        working-directory: kernel_workspace
+        shell: bash
+        env:
+          SUSFS_ANDROID: ${{ inputs.ANDROID_VERSION }}
+        run: |
+          set -euo pipefail
+          KERNEL_RELEASE=$(make -s -C common kernelversion)
+          if [[ "$SUSFS_ANDROID" != android17 || "$KERNEL_RELEASE" != 6.18.* ]]; then
+            echo "::error::SUSFS 6.18 需要 ANDROID_VERSION=android17 和 6.18 ACK 源码，当前内核为 $KERNEL_RELEASE"
+            exit 1
+          fi
+
+          PATCH_ROOT="$PWD/susfs4ksu/kernel_patches"
+          SUSFS_PATCH="$PATCH_ROOT/50_add_susfs_in_gki-android17-6.18.patch"
+          if [[ ! -s "$SUSFS_PATCH" ]]; then
+            echo "::error::所选 SUSFS 提交缺少 Android 17 GKI 6.18 补丁"
+            exit 1
+          fi
+          git -C common apply --check "$SUSFS_PATCH"
+          git -C common apply "$SUSFS_PATCH"
+          cp "$PATCH_ROOT/fs/susfs.c" common/fs/
+          cp "$PATCH_ROOT/include/linux/"susfs{,_def}.h common/include/linux/
+          echo "SUSFS $(git -C susfs4ksu rev-parse HEAD) 已应用到 $KERNEL_RELEASE ($(git -C common rev-parse HEAD))"
+
       - name: Set up susfs
-        if: ${{ env.KSU_SUSFS_ENABLED == 'true' }}
+        if: ${{ env.KSU_SUSFS_ENABLED == 'true' && inputs.KERNEL_VERSION != '6.18' }}
         run: |
            cd kernel_workspace
            git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}

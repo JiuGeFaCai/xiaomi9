@@ -99,7 +99,7 @@ jobs:
       # 一个机型失败时，不取消其他机型正在进行的缓存刷新。
       fail-fast: false
       matrix:
-        FEIL: ["oneplus_13", "oneplus_13_b", "oneplus_ace5_pro", "oneplus_ace5_pro_b","oneplus_13t", "oneplus_13t_b", "oneplus_pad_2_pro", "oneplus_pad_2_pro_b", "oneplus_ace5_ultra", "oneplus_ace_6"]
+        FEIL: ["oneplus_13", "oneplus_13_b", "oneplus_ace5_pro", "oneplus_ace5_pro_b","oneplus_13t", "oneplus_13t_b", "oneplus_pad_2_pro", "oneplus_pad_2_pro_b", "oneplus_ace5_ultra", "oneplus_ace5_ultra_b", "oneplus_ace_6"]
             
     runs-on: ${{ github.event.inputs.BUILD_RUN }}
     env:
@@ -161,7 +161,7 @@ jobs:
         if: ${{ github.event.inputs.BUILD_RUN == 'ubuntu-24.04' }}
         run: |
          echo "CCACHE_DIR=/home/runner/.ccache" >> $GITHUB_ENV
-         # 默认仓库配额 10GB，10 个机型各 800MB，留出空间余量。
+         # 默认仓库配额 10GB，11 个机型各 800MB，留出空间余量。
          export CCACHE_MAXSIZE=800MB
          echo "CCACHE_MAXSIZE=$CCACHE_MAXSIZE" >> $GITHUB_ENV
          echo "CCACHE_BASEDIR=${{ github.workspace }}" >> $GITHUB_ENV
@@ -415,7 +415,7 @@ jobs:
 
            # Fake Patch to fix failures
            fake_patched=0
-           if [ "${{ matrix.FEIL }}" = "oneplus_pad_2_pro" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra" ]; then
+           if [ "${{ matrix.FEIL }}" = "oneplus_pad_2_pro" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra_b" ]; then
             if ! grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
               echo "未找到 nr_subpages,正在进行补丁修复"
               sed -i -e '/int ret = 0, copied = 0;/a \\tunsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;' -e '/int ret = 0, copied = 0;/a \\tpagemap_entry_t \*res = NULL;' ./fs/proc/task_mmu.c
@@ -426,7 +426,7 @@ jobs:
            patch -p1 < 50_add_susfs_in_gki-android15-6.6.patch || true
 
            if [ "$fake_patched" = 1 ]; then
-            if [ "${{ matrix.FEIL }}" = "oneplus_pad_2_pro" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra" ]; then
+            if [ "${{ matrix.FEIL }}" = "oneplus_pad_2_pro" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra" ] || [ "${{ matrix.FEIL }}" = "oneplus_ace5_ultra_b" ]; then
               if grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
                 sed -i -e '/unsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;/d' -e '/pagemap_entry_t \*res = NULL;/d' ./fs/proc/task_mmu.c
               fi
@@ -582,7 +582,7 @@ jobs:
          git clone https://$TOKEN@github.com/JiuGeFaCai/Unicode_bypass_Fix.git
          cp ./Unicode_bypass_Fix/unicode_bypass_fix_6.1+.patch ./common/
          cd ./common
-         if [ "${{ matrix.FEIL }}" != "oneplus_ace5_ultra" ]; then
+         if [ "${{ matrix.FEIL }}" != "oneplus_ace5_ultra" ] && [ "${{ matrix.FEIL }}" != "oneplus_ace5_ultra_b" ]; then
          patch -p1 -F 3 < unicode_bypass_fix_6.1+.patch
          fi
            

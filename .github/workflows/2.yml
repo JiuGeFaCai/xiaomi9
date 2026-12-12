@@ -159,38 +159,17 @@ jobs:
             echo "No KMI found in build.config* and ACK_SHA files"
           fi
 
-          # 从 Makefile 获取完整内核版本号(TKERNEL_VERSION)以及可选的修改内核等级
-          ORIG_VERSION=$(awk '/^VERSION =/ {v=$3} /^PATCHLEVEL =/ {p=$3} /^SUBLEVEL =/ {s=$3} END {print v"."p"."s}' ./common/Makefile)
-
-          # 强制修改 SUBLEVEL(内核等级)
-          SUBLEVEL_INPUT="${{ github.event.inputs.SUBLEVEL }}"
-          if [ -n "$SUBLEVEL_INPUT" ]; then
-            echo "修改 SUBLEVEL 为 $SUBLEVEL_INPUT"
-            sed -i "s/^\(SUBLEVEL[[:space:]]*=[[:space:]]*\).*/\1$SUBLEVEL_INPUT/" ./common/Makefile
-          else
-            echo "未指定 SUBLEVEL，保持默认"
-          fi
-
-          # 读取修改后的版本
-          NEW_VERSION=$(awk '/^VERSION =/ {v=$3} /^PATCHLEVEL =/ {p=$3} /^SUBLEVEL =/ {s=$3} END {print v"."p"."s}' ./common/Makefile)
-
-          if [ "$ORIG_VERSION" != "$NEW_VERSION" ]; then
-            echo "Kernel Version:$ORIG_VERSION->$NEW_VERSION"
-            echo "TKERNEL_VERSION=$NEW_VERSION" >> $GITHUB_ENV
-          else
-            echo "Kernel Version:$ORIG_VERSION No changes"
-            echo "TKERNEL_VERSION=$ORIG_VERSION" >> $GITHUB_ENV
-          fi
+          # 保留源码 Makefile 中的完整内核版本号
+          TKERNEL_VERSION=$(awk '/^VERSION =/ {v=$3} /^PATCHLEVEL =/ {p=$3} /^SUBLEVEL =/ {s=$3} END {print v"."p"."s}' ./common/Makefile)
+          echo "Kernel Version: $TKERNEL_VERSION"
+          echo "TKERNEL_VERSION=$TKERNEL_VERSION" >> "$GITHUB_ENV"
 
           # 内核版本的数字转换(对比用)
-          echo "KV1=${KMI#*-}"       | cut -d. -f1 >> $GITHUB_ENV
-          echo "KV2=${KMI#*-}"       | tr -d '.' >> $GITHUB_ENV
-          echo "KV3=${NEW_VERSION}"     | tr -d '.' >> $GITHUB_ENV
-          echo "KERNEL_SHORT_PATCH_VERSION=$(echo $NEW_VERSION | cut -d. -f1,2 | tr '.' '_')" >> $GITHUB_ENV
+          echo "KV1=${KMI#*-}" | cut -d. -f1 >> "$GITHUB_ENV"
+          echo "KV2=${KMI#*-}" | tr -d '.' >> "$GITHUB_ENV"
+          echo "KV3=${TKERNEL_VERSION}" | tr -d '.' >> "$GITHUB_ENV"
+          echo "KERNEL_SHORT_PATCH_VERSION=$(echo "$TKERNEL_VERSION" | cut -d. -f1,2 | tr '.' '_')" >> "$GITHUB_ENV"
 
-
-
-         
       - name: Set up KernelSU
         shell: bash
         env:
@@ -391,62 +370,61 @@ jobs:
            # Apply patches
            cd ./common
 
-           if [ "${{ github.event.inputs.SUSFS_META }}" != "-1" ]; then
-            # Fake Patch to fix failures
-            fake_patched=0
-            fake_patched_dist=0
-            fake_patched_swap=0
-            fake_patched_ns=0
-            fake_patched_expand=0
-            if [ "$KMI" = "android15-6.6" ]; then
-              if ! grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
-                echo "未找到 nr_subpages，正在进行补丁修复"
-                sed -i -e '/int ret = 0, copied = 0;/a \\tunsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;' -e '/int ret = 0, copied = 0;/a \\tpagemap_entry_t \*res = NULL;' ./fs/proc/task_mmu.c
-                fake_patched=1
-              fi
-              if ! grep -qxF '#include <linux/dma-buf.h>' ./fs/proc/base.c; then
-                echo "未找到 #include <linux/dma-buf.h>，添加缺失的头文件"
-                sed -i '/#include <linux\/cpufreq_times.h>/a #include <linux\/dma-buf.h>' ./fs/proc/base.c
-              fi
-              if ! grep -qxF '#include <linux/zswap.h>' ./mm/memory.c; then
-                echo "未找到 #include <linux/zswap.h>，添加缺失的头文件"
-                sed -i '/#include <linux\/sched\/sysctl\.h>/a #include <linux\/zswap.h>' ./mm/memory.c
-                fake_patched_swap=1
-              fi
-              if ! grep -qxF '#include <trace/hooks/fs.h>' ./fs/namespace.c && ! grep -qxF 'susfs_def.h' ./fs/namespace.c; then
-                echo "未找到 #include <trace/hooks/fs.h>，添加缺失的头文件"
-                sed -i '/#include <trace\/hooks\/blk\.h>/a #include <trace\/hooks\/fs.h>' ./fs/namespace.c
-                fake_patched_ns=1
-              fi
-              if grep -qF 'if (vma->vm_end > last_vma_end)' ./fs/proc/task_mmu.c && ! grep -qF 'if (vma->vm_end > last_vma_end) {' ./fs/proc/task_mmu.c; then
-                echo "临时展开 last_vma_end if 块，修复匹配问题"
-                perl -i -0pe 's/\t\t\tif \(vma->vm_end > last_vma_end\)\n\t\t\t\tsmap_gather_stats\(vma, &mss, last_vma_end\);/\t\t\tif (vma->vm_end > last_vma_end) {\n\t\t\t\tsmap_gather_stats(vma, \&mss, last_vma_end);\n\t\t\t\tlast_vma_end = vma->vm_end;\n\t\t\t}/' ./fs/proc/task_mmu.c
-                fake_patched_expand=1
-              fi
-            fi
-            if [ "$KMI" = "android14-6.1" ]; then
-              if ! grep -qxF $'\tif (!vma_pages(vma))' ./fs/proc/task_mmu.c; then
-                echo "未找到 vma_pages，正在进行补丁修复"
-                fake_patched=1
-              fi
-              if ! grep -qxF '#include <linux/dma-buf.h>' ./fs/proc/base.c; then
-                echo "未找到 #include <linux/dma-buf.h>，添加缺失的头文件"
-                sed -i '/#include <linux\/cpufreq_times.h>/a #include <linux\/dma-buf.h>' ./fs/proc/base.c
-              fi
-            fi
-            if [ "$KMI" = "android12-5.10" ] || [ "$KMI" = "android13-5.15" ]; then
-              if ! grep -qxF $'\tif (!vma_pages(vma))' ./fs/proc/task_mmu.c; then
-                echo "未找到 vma_pages，正在进行补丁修复"
-                fake_patched=1
-              fi
-            fi
-            if [ "$KMI" = "android13-5.15" ]; then
-              if grep -qxF '#include <linux/swap_slots.h>' ./mm/memory.c && ! grep -qxF '#include <linux/susfs_def.h>' ./mm/memory.c; then
-                echo "发现干扰识别的 swap_slots.h，临时移除"
-                sed -i '/#include <linux\/swap_slots\.h>/d' ./mm/memory.c
-                fake_patched_dist=1
-              fi
-            fi
+           # Fake Patch to fix failures
+           fake_patched=0
+           fake_patched_dist=0
+           fake_patched_swap=0
+           fake_patched_ns=0
+           fake_patched_expand=0
+           if [ "$KMI" = "android15-6.6" ]; then
+             if ! grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
+               echo "未找到 nr_subpages，正在进行补丁修复"
+               sed -i -e '/int ret = 0, copied = 0;/a \\tunsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;' -e '/int ret = 0, copied = 0;/a \\tpagemap_entry_t \*res = NULL;' ./fs/proc/task_mmu.c
+               fake_patched=1
+             fi
+             if ! grep -qxF '#include <linux/dma-buf.h>' ./fs/proc/base.c; then
+               echo "未找到 #include <linux/dma-buf.h>，添加缺失的头文件"
+               sed -i '/#include <linux\/cpufreq_times.h>/a #include <linux\/dma-buf.h>' ./fs/proc/base.c
+             fi
+             if ! grep -qxF '#include <linux/zswap.h>' ./mm/memory.c; then
+               echo "未找到 #include <linux/zswap.h>，添加缺失的头文件"
+               sed -i '/#include <linux\/sched\/sysctl\.h>/a #include <linux\/zswap.h>' ./mm/memory.c
+               fake_patched_swap=1
+             fi
+             if ! grep -qxF '#include <trace/hooks/fs.h>' ./fs/namespace.c && ! grep -qxF 'susfs_def.h' ./fs/namespace.c; then
+               echo "未找到 #include <trace/hooks/fs.h>，添加缺失的头文件"
+               sed -i '/#include <trace\/hooks\/blk\.h>/a #include <trace\/hooks\/fs.h>' ./fs/namespace.c
+               fake_patched_ns=1
+             fi
+             if grep -qF 'if (vma->vm_end > last_vma_end)' ./fs/proc/task_mmu.c && ! grep -qF 'if (vma->vm_end > last_vma_end) {' ./fs/proc/task_mmu.c; then
+               echo "临时展开 last_vma_end if 块，修复匹配问题"
+               perl -i -0pe 's/\t\t\tif \(vma->vm_end > last_vma_end\)\n\t\t\t\tsmap_gather_stats\(vma, &mss, last_vma_end\);/\t\t\tif (vma->vm_end > last_vma_end) {\n\t\t\t\tsmap_gather_stats(vma, \&mss, last_vma_end);\n\t\t\t\tlast_vma_end = vma->vm_end;\n\t\t\t}/' ./fs/proc/task_mmu.c
+               fake_patched_expand=1
+             fi
+           fi
+           if [ "$KMI" = "android14-6.1" ]; then
+             if ! grep -qxF $'\tif (!vma_pages(vma))' ./fs/proc/task_mmu.c; then
+               echo "未找到 vma_pages，正在进行补丁修复"
+               fake_patched=1
+             fi
+             if ! grep -qxF '#include <linux/dma-buf.h>' ./fs/proc/base.c; then
+               echo "未找到 #include <linux/dma-buf.h>，添加缺失的头文件"
+               sed -i '/#include <linux\/cpufreq_times.h>/a #include <linux\/dma-buf.h>' ./fs/proc/base.c
+             fi
+           fi
+           if [ "$KMI" = "android12-5.10" ] || [ "$KMI" = "android13-5.15" ]; then
+             if ! grep -qxF $'\tif (!vma_pages(vma))' ./fs/proc/task_mmu.c; then
+               echo "未找到 vma_pages，正在进行补丁修复"
+               fake_patched=1
+             fi
+           fi
+           if [ "$KMI" = "android13-5.15" ]; then
+             if grep -qxF '#include <linux/swap_slots.h>' ./mm/memory.c && ! grep -qxF '#include <linux/susfs_def.h>' ./mm/memory.c; then
+               echo "发现干扰识别的 swap_slots.h，临时移除"
+               sed -i '/#include <linux\/swap_slots\.h>/d' ./mm/memory.c
+               fake_patched_dist=1
+             fi
+           fi
 
            # 适配缺少 blk hook 的 namespace.c，保留 SUSFS 头文件和挂载声明。
            SUSFS_PATCH="50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch"
@@ -462,44 +440,43 @@ jobs:
              fi
            fi
            # Revert
-            if [ "$fake_patched" = 1 ]; then
-              if [ "$KMI" = "android15-6.6" ]; then
-                if grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
-                  sed -i -e '/unsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;/d' -e '/pagemap_entry_t \*res = NULL;/d' ./fs/proc/task_mmu.c
-                fi
-              fi
-              if [ "$KMI" = "android12-5.10" ] || [ "$KMI" = "android13-5.15" ] || [ "$KMI" = "android14-6.1" ]; then
-                if grep -q 'goto[[:space:]]\+show_pad;' ./fs/proc/task_mmu.c; then
-                  sed -i -e 's/goto show_pad;/return 0;/' ./fs/proc/task_mmu.c
-                fi
-              fi
-            fi
-            if [ "$fake_patched_dist" = 1 ]; then
-              if [ "$KMI" = "android13-5.15" ]; then
-                if ! grep -qxF '#include <linux/swap_slots.h>' ./mm/memory.c; then
-                  sed -i '/#ifdef CONFIG_KSU_SUSFS_SUS_MAP/i #include <linux/swap_slots.h>' ./mm/memory.c
-                fi
-              fi
-            fi
-            if [ "$fake_patched_swap" = 1 ]; then
-              if [ "$KMI" = "android15-6.6" ]; then
-                if grep -qxF '#include <linux/zswap.h>' ./mm/memory.c; then
-                  sed -i '/#include <linux\/zswap\.h>/d' ./mm/memory.c
-                fi
-              fi
-            fi
-            if [ "$fake_patched_ns" = 1 ]; then
-              if grep -qxF '#include <trace/hooks/fs.h>' ./fs/namespace.c && ! grep -qxF 'susfs_def.h' ./fs/namespace.c; then
-                sed -i '/#include <trace\/hooks\/fs\.h>/d' ./fs/namespace.c
-              fi
-            fi
-            if [ "$fake_patched_expand" = 1 ]; then
-              if [ "$KMI" = "android15-6.6" ]; then
-                if grep -qF 'if (vma->vm_end > last_vma_end) {' ./fs/proc/task_mmu.c; then
-                  perl -i -0pe 's/\t\t\tif \(vma->vm_end > last_vma_end\) \{\n\t\t\t\tsmap_gather_stats\(vma, &mss, last_vma_end\);\n\t\t\t\tlast_vma_end = vma->vm_end;\n\t\t\t\}/\t\t\tif (vma->vm_end > last_vma_end)\n\t\t\t\tsmap_gather_stats(vma, \&mss, last_vma_end);/' ./fs/proc/task_mmu.c
-                fi
-              fi
-            fi
+           if [ "$fake_patched" = 1 ]; then
+             if [ "$KMI" = "android15-6.6" ]; then
+               if grep -qxF $'\tunsigned int nr_subpages = __PAGE_SIZE / PAGE_SIZE;' ./fs/proc/task_mmu.c; then
+                 sed -i -e '/unsigned int nr_subpages \= __PAGE_SIZE \/ PAGE_SIZE;/d' -e '/pagemap_entry_t \*res = NULL;/d' ./fs/proc/task_mmu.c
+               fi
+             fi
+             if [ "$KMI" = "android12-5.10" ] || [ "$KMI" = "android13-5.15" ] || [ "$KMI" = "android14-6.1" ]; then
+               if grep -q 'goto[[:space:]]\+show_pad;' ./fs/proc/task_mmu.c; then
+                 sed -i -e 's/goto show_pad;/return 0;/' ./fs/proc/task_mmu.c
+               fi
+             fi
+           fi
+           if [ "$fake_patched_dist" = 1 ]; then
+             if [ "$KMI" = "android13-5.15" ]; then
+               if ! grep -qxF '#include <linux/swap_slots.h>' ./mm/memory.c; then
+                 sed -i '/#ifdef CONFIG_KSU_SUSFS_SUS_MAP/i #include <linux/swap_slots.h>' ./mm/memory.c
+               fi
+             fi
+           fi
+           if [ "$fake_patched_swap" = 1 ]; then
+             if [ "$KMI" = "android15-6.6" ]; then
+               if grep -qxF '#include <linux/zswap.h>' ./mm/memory.c; then
+                 sed -i '/#include <linux\/zswap\.h>/d' ./mm/memory.c
+               fi
+             fi
+           fi
+           if [ "$fake_patched_ns" = 1 ]; then
+             if grep -qxF '#include <trace/hooks/fs.h>' ./fs/namespace.c && ! grep -qxF 'susfs_def.h' ./fs/namespace.c; then
+               sed -i '/#include <trace\/hooks\/fs\.h>/d' ./fs/namespace.c
+             fi
+           fi
+           if [ "$fake_patched_expand" = 1 ]; then
+             if [ "$KMI" = "android15-6.6" ]; then
+               if grep -qF 'if (vma->vm_end > last_vma_end) {' ./fs/proc/task_mmu.c; then
+                 perl -i -0pe 's/\t\t\tif \(vma->vm_end > last_vma_end\) \{\n\t\t\t\tsmap_gather_stats\(vma, &mss, last_vma_end\);\n\t\t\t\tlast_vma_end = vma->vm_end;\n\t\t\t\}/\t\t\tif (vma->vm_end > last_vma_end)\n\t\t\t\tsmap_gather_stats(vma, \&mss, last_vma_end);/' ./fs/proc/task_mmu.c
+               fi
+             fi
            fi
 
            # 修复 VMA_PAD_START 隐式声明（-Werror,-Wimplicit-function-declaration）

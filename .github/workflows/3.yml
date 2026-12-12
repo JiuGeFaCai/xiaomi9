@@ -375,12 +375,9 @@ jobs:
           cd kernel_workspace
           git clone https://github.com/SukiSU-Ultra/SukiSU_patch.git
           cd kernel_platform
-          #lz4k
-          if [ "${{ matrix.FEIL }}" != "oneplus_sm8750" ]; then
           cp -r ../SukiSU_patch/other/zram/lz4k/include/linux/* ./common/include/linux
           cp -r ../SukiSU_patch/other/zram/lz4k/lib/* ./common/lib
           cp -r ../SukiSU_patch/other/zram/lz4k/crypto/* ./common/crypto
-          fi
 
       - name: Checkout sturdy-journey patches
         if: ${{ env.KSU_SUSFS_ENABLED == 'true' }}
@@ -435,10 +432,6 @@ jobs:
 
            cp ../../SukiSU_patch/hooks/syscall_hooks.patch ./
            #cp ../../SukiSU_patch/hooks/scope_min_manual_hooks_v1.6.patch ./
-
-           if [ "${{ matrix.FEIL }}" = "oneplus_sm8750" ]; then
-            sed -i '/#include <linux\/cpufreq_times.h>/a #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n#include <linux/susfs_def.h>\n#endif' fs/proc/base.c
-           fi
 
            #patch -p1 -F 3 < scope_min_manual_hooks_v1.6.patch
 
@@ -559,11 +552,9 @@ jobs:
 
       - name: Apply lz4kd Patches
         run: |
-          if [ "${{ matrix.FEIL }}" != "oneplus_sm8750" ]; then
           cd kernel_workspace/kernel_platform/common
           cp ../../SukiSU_patch/other/zram/zram_patch/6.6/lz4kd.patch ./
           patch -p1 -F 3 < lz4kd.patch || true
-          fi
 
       - name: 启用内核级基带保护
         if: inputs.baseband_guard
@@ -708,13 +699,7 @@ jobs:
 
       - name: Build kernel
         run: |
-
-          if [ "${{ matrix.FEIL }}" != "oneplus_sm8750" ]; then
           export PATH="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/prebuilts/clang/host/linux-x86/clang-r510928/bin:$PATH"
-          else
-          export PATH="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/prebuilts/clang/host/linux-x86/zyc-clang/bin:$PATH"
-          fi
-
           export PATH="/usr/lib/ccache:$PATH"
 
           # 清零统计，使编译后的 ccache -s 反映本次命中率而非历史累计值

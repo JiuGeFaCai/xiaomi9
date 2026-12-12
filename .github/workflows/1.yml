@@ -838,7 +838,7 @@ jobs:
           echo "KSUVER=${KSU_VERSION}" >> "$GITHUB_ENV"
           echo "官方 KSU + SUSFS 版本号: $KSU_VERSION"
 
-      # 修复 SUSFS 补丁/源码在 5.10、5.15 内核上的适配问题（6.1+ 树各项门控自动跳过）
+      # 仅修复 5.10、5.15 内核上的 SUSFS 兼容问题
       #   1) fs/notify/fdinfo.c  — 补丁 hunk 按 6.1+ 写：用了 5.10/5.15 没有的 inotify_mark_user_mask()
       #                            （6.1 才引入）；且 patch -F 3 把 orig_flow: 标签模糊应用到了原有的
       #                            "u32 mask = ..." 声明之前，clang 不允许标签后紧跟声明
@@ -847,7 +847,7 @@ jobs:
       #   3) fs/susfs.c          — 5.10 分支调用了 security_sb_statfs() 却没 include <linux/security.h>
       # 以上均为 -Werror,-Wimplicit-function-declaration / clang 语法错误，会直接中断构建。
       - name: Fix SUSFS compatibility for 5.10/5.15
-        if: ${{ env.KSU_SUSFS_ENABLED == 'true' }}
+        if: ${{ env.KSU_SUSFS_ENABLED == 'true' && (inputs.KERNEL_VERSION == '5.10' || inputs.KERNEL_VERSION == '5.15') }}
         working-directory: kernel_workspace/common
         shell: bash
         run: |
@@ -872,7 +872,7 @@ jobs:
                       raise SystemExit("❌ fdinfo.c 仍残留 inotify_mark_user_mask，修复未生效")
                   fixed.append("fdinfo.c: inotify_mark_user_mask -> mark->mask & IN_ALL_EVENTS, orig_flow: 补空语句")
               else:
-                  print("跳过 fdinfo.c（6.1+ 内核本身具备 inotify_mark_user_mask）")
+                  print("跳过 fdinfo.c（未使用 inotify_mark_user_mask）")
 
           # ---- 2) fs/statfs.c ----
           p = Path("fs/statfs.c")
@@ -888,7 +888,7 @@ jobs:
                   else:
                       print("跳过 statfs.c（前向声明已存在）")
               else:
-                  print("跳过 statfs.c（6.1+ 内核无该 hunk）")
+                  print("跳过 statfs.c（未找到需要适配的函数）")
 
           # ---- 3) fs/susfs.c ----
           p = Path("fs/susfs.c")
@@ -900,7 +900,7 @@ jobs:
               else:
                   print("跳过 susfs.c（无 security_sb_statfs 调用或已含 security.h）")
 
-          print("✅ 已修复: " + "; ".join(fixed) if fixed else "✅ 无需修复（6.1+ 内核）")
+          print("✅ 已修复: " + "; ".join(fixed) if fixed else "✅ 无需修复")
           PY
 
       - name: Fix optional SUSFS credential helpers

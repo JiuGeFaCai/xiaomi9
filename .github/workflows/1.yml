@@ -89,6 +89,11 @@ on:
         required: false
         default: false
         type: boolean
+      enable_xiaomi_lz4asm_fix:
+        description: "小米 15（dada）OS4 开机修复（6.6 内核 EROFS / LZ4 原地解压）"
+        type: boolean
+        required: false
+        default: false
       trust_dada_os4_module_cert:
         description: "小米 15（dada）OS4.0.4.0 原厂 system_dlkm 模块签名兼容"
         type: boolean
@@ -242,7 +247,7 @@ jobs:
         if: inputs.xiaomi_backport
         run: |
           cd kernel_workspace/common
-          # 这两项是小米系开机的关键回移补丁，必须成功应用，失败立即中断（不做 || true 容忍）
+          # 这两项回移补丁与小米 15 OS4 的 LZ4 解压修复相互独立。
           echo "正在回移 erofs fsoffset（上游 c36ec00d7f67，小米作者）..."
           wget -q "https://raw.githubusercontent.com/JiuGeFaCai/ak3_XHigh/main/xiaomi15_patch/0001-erofs-fsoffset-6.6.patch" -O /tmp/0001-erofs-fsoffset-6.6.patch
           patch -p1 -F 3 < /tmp/0001-erofs-fsoffset-6.6.patch
@@ -1174,13 +1179,21 @@ jobs:
           done
           
       - name: Checkout sturdy-journey patches
-        if: ${{ inputs.enable_oneplus || inputs.enable_6_18_btf_patch || inputs.enable_6_12_btf_patch }}
+        if: ${{ inputs.enable_oneplus || inputs.enable_6_18_btf_patch || inputs.enable_6_12_btf_patch || inputs.enable_xiaomi_lz4asm_fix }}
         uses: actions/checkout@v4
         with:
           repository: JiuGeFaCai/sturdy-journey
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: kernel_workspace/sturdy-journey
           persist-credentials: false
+
+      - name: 修复小米 15 OS4 的 EROFS LZ4 原地解压
+        if: ${{ inputs.enable_xiaomi_lz4asm_fix }}
+        working-directory: kernel_workspace/common
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --verbose ../sturdy-journey/xiaomi.patch
 
       - name: 应用 6.18 BTF 兼容补丁
         if: ${{ inputs.enable_6_18_btf_patch }}

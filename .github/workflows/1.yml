@@ -379,6 +379,15 @@ jobs:
               echo "添加 SukiSU..."
               curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s -- "$KSU_REF"
               python3 "$GITHUB_WORKSPACE/.github/scripts/fix_sukisu_avc.py" "$PWD/common"
+              # gendwarfksyms 需要读取 core/init.o 的 DWARF，过滤掉 SukiSU 添加的 -g0。
+              if [ -f "$KSU_DIR/kernel/Kbuild" ]; then
+                cat >> "$KSU_DIR/kernel/Kbuild" <<'EOF'
+
+          ifeq ($(CONFIG_GENDWARFKSYMS),y)
+          CFLAGS_REMOVE_core/init.o += -g0
+          endif
+          EOF
+              fi
               ;;
             "BakaSU")
               KSU_DIR=KernelSU

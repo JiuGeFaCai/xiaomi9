@@ -100,7 +100,7 @@ on:
         required: false
         default: false
       enable_wifi_bluetooth_fix:
-        description: "是否启用 6.6 WiFi/蓝牙兼容性修复（三星 + 小米）"
+        description: "是否启用 6.6 WiFi/蓝牙兼容性修复"
         required: false
         default: false
         type: boolean
@@ -1292,7 +1292,7 @@ jobs:
             patch -p1 --forward < "unicode_bypass_fix_6.1+.patch"
           fi
 
-      - name: 修复 6.6 WiFi/蓝牙兼容性（三星 + 小米）
+      - name: 修复 6.6 WiFi/蓝牙兼容性
         if: ${{ inputs.enable_wifi_bluetooth_fix && env.KERNEL_VERSION == '6.6' }}
         working-directory: kernel_workspace/common
         shell: bash

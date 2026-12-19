@@ -1,0 +1,42 @@
+name: Resolve official KernelSU stable release
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ubuntu-24.04
+    outputs:
+      tag:
+        value: ${{ jobs.release.outputs.tag }}
+      sha:
+        value: ${{ jobs.release.outputs.sha }}
+
+jobs:
+  release:
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+      sha: ${{ steps.latest.outputs.sha }}
+    steps:
+      - name: Resolve latest stable tag and commit
+        id: latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/tiann/KernelSU/releases/latest --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::未取得有效的官方 KernelSU 稳定版标签"
+            exit 1
+          fi
+          sha=$(gh api "repos/tiann/KernelSU/commits/$tag" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::无法确认 KernelSU $tag 对应的提交"
+            exit 1
+          fi
+          echo "官方 KernelSU 最新稳定版 $tag ($sha)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"

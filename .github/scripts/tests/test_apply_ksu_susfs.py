@@ -96,6 +96,29 @@ class ApplyTest(unittest.TestCase):
             ksu.apply_patch(self.repo, self.susfs, False)
         self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
 
+    def test_oki_can_use_a_new_release_patch_without_changing_branches(self):
+        self.git(self.susfs, "branch", "-M", "oki-android15-6.6")
+        original = self.add_patch("old")
+        upstream = self.susfs.parent / "upstream"
+        self.git(self.susfs, "clone", "-q", ".", str(upstream))
+        self.git(upstream, "branch", "-M", "gki-android15-6.6")
+        (upstream / ksu.PATCH_PATH).write_bytes(fixture_patch("stable"))
+        self.commit(upstream)
+        with patch.object(ksu, "UPSTREAM", upstream.as_uri()):
+            ksu.apply_patch(self.repo, self.susfs, False)
+        self.assertEqual(self.git(self.susfs, "rev-parse", "HEAD"), original)
+        self.assertEqual(self.git(self.susfs, "status", "--porcelain"), "")
+        self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), self.head)
+        self.assertEqual(self.source.read_text(), "patched\n")
+
+    def test_same_susfs_version_with_different_headers_is_rejected(self):
+        self.add_patch("stable")
+        self.header.with_name("susfs_def.h").write_text("changed interface\n")
+        self.add_patch("newer")
+        with self.assertRaises(ValueError):
+            ksu.apply_patch(self.repo, self.susfs, False)
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+
     def test_checksum_mismatch(self):
         with patch.object(subprocess, "check_output", return_value=b"unexpected"), \
              self.assertRaisesRegex(ValueError, "SHA-256"):

@@ -21,6 +21,7 @@ PATCH_URL = (
 )
 PATCH_PATH = "kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
 HEADER_PATH = "kernel_patches/include/linux/susfs.h"
+UPSTREAM = "https://gitlab.com/simonpunk/susfs4ksu.git"
 
 
 def verified_patch():
@@ -49,16 +50,31 @@ def candidates(susfs, head, pinned):
         yield f"上游 SUSFS {PATCH_REV} (SHA-256 已验证)", verified_patch()
         return
 
-    # Upstream may have advanced beyond the stable release. Only consider
-    # patches from this SUSFS version, and never switch either checkout.
     def git(*args):
         return subprocess.check_output(["git", "-C", str(susfs), *args])
 
-    revisions = git("log", "-n", "16", "--format=%H", "HEAD", "--", PATCH_PATH)
-    for rev in revisions.decode().splitlines()[1:]:
-        if version(git("show", f"{rev}:{HEADER_PATH}")) != current:
-            break
-        yield f"SUSFS {rev}", git("show", f"{rev}:{PATCH_PATH}")
+    # A release can trail the SUSFS branch. Compare all exported headers
+    # before reusing the KernelSU-side patch from another revision.
+    headers = git("rev-parse", "HEAD:kernel_patches/include/linux")
+
+    def history(ref, skip):
+        revisions = git("log", "-n", "16", "--format=%H", ref, "--", PATCH_PATH)
+        for rev in revisions.decode().splitlines()[skip:]:
+            if git("rev-parse", f"{rev}:kernel_patches/include/linux") != headers:
+                continue
+            yield f"SUSFS {rev}", git("show", f"{rev}:{PATCH_PATH}")
+
+    yield from history("HEAD", 1)  # The bundled patch was checked first.
+
+    # OKI sometimes ships an older adapter than upstream for the same kernel.
+    # Fetch only the matching branch, keeping both working trees unchanged.
+    branch = git("branch", "--show-current").decode().strip()
+    match = re.fullmatch(r"oki-(android[0-9]+-[0-9]+\.[0-9]+)", branch)
+    if match:
+        ref = f"gki-{match[1]}"
+        print(f"检查 SUSFS 上游 {ref} 的 KernelSU 补丁")
+        git("fetch", "--quiet", "--no-tags", "--depth=64", UPSTREAM, f"refs/heads/{ref}")
+        yield from history("FETCH_HEAD", 0)
 
 
 def apply_patch(ksu, susfs, pinned):

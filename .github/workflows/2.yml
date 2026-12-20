@@ -290,6 +290,7 @@ jobs:
 
           case "$KSU_VARIANT" in
             "SukiSU")
+              python3 "$GITHUB_WORKSPACE/.github/scripts/fix_sukisu_selinux.py" "$PWD"
               # 读取所选 Nova/Ultra 的实际 Make 版本规则，同步数字版本和自定义后缀。
               python3 "$GITHUB_WORKSPACE/.github/scripts/set_sukisu_version.py" \
                 "$PWD" --ref "$KSU_REF" --version "$KSU_VER_OVERRIDE" --suffix "${TAG_SUFFIX_IN:-}" \

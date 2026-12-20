@@ -84,18 +84,8 @@ on:
         type: boolean
         required: false
         default: false
-      xiaomi_backport:
-        description: "启用小米系 6.6 回移补丁（erofs fsoffset + f2fs fault_report，红米请勿启用）"
-        required: false
-        default: false
-        type: boolean
       enable_xiaomi_lz4asm_fix:
-        description: "小米 15（dada）OS4 开机修复（6.6 内核 EROFS / LZ4 原地解压）"
-        type: boolean
-        required: false
-        default: false
-      trust_dada_os4_module_cert:
-        description: "小米 15（dada）OS4.0.4.0 原厂 system_dlkm 模块签名兼容"
+        description: "修复小米6.6 内核 EROFS / LZ4 原地解压"
         type: boolean
         required: false
         default: false
@@ -249,28 +239,6 @@ jobs:
             echo "::error::当前源码的 Kleaf 缺少 --page_size，请更换 ci_VERSION 或 CI_BUILD_ID"
             exit 1
           fi
-
-      - name: 应用小米系开机兼容补丁(erofs fsoffset + f2fs fault_report)
-        if: inputs.xiaomi_backport
-        run: |
-          cd kernel_workspace/common
-          # 这两项回移补丁与小米 15 OS4 的 LZ4 解压修复相互独立。
-          echo "正在回移 erofs fsoffset（上游 c36ec00d7f67，小米作者）..."
-          wget -q "https://raw.githubusercontent.com/JiuGeFaCai/ak3_XHigh/main/xiaomi15_patch/0001-erofs-fsoffset-6.6.patch" -O /tmp/0001-erofs-fsoffset-6.6.patch
-          patch -p1 -F 3 < /tmp/0001-erofs-fsoffset-6.6.patch
-          echo "正在回移 f2fs fault_report（上游 f6b245660358，小米作者）..."
-          wget -q "https://raw.githubusercontent.com/JiuGeFaCai/ak3_XHigh/main/xiaomi15_patch/0002-f2fs-fault_report-6.6.patch" -O /tmp/0002-f2fs-fault_report-6.6.patch
-          patch -p1 -F 3 < /tmp/0002-f2fs-fault_report-6.6.patch
-          # 静态校验关键符号确实落地，避免补丁被模糊匹配到错误位置
-          grep -q 'fsparam_u64("fsoffset"' fs/erofs/super.c \
-            && grep -q 'map->m_fsoff = EROFS_SB(sb)->fsoff;' fs/erofs/data.c \
-            && grep -q 'iomap->addr = mdev.m_fsoff + mdev.m_pa;' fs/erofs/data.c \
-            || { echo "::error::erofs fsoffset 回移校验失败"; exit 1; }
-          grep -q 'void f2fs_fault_report(struct super_block' fs/f2fs/f2fs.h \
-            && grep -q 'TRACE_EVENT(f2fs_fault_report,' include/trace/events/f2fs.h \
-            && grep -q 'EXPORT_TRACEPOINT_SYMBOL_GPL(f2fs_fault_report);' fs/f2fs/super.c \
-            || { echo "::error::f2fs fault_report 回移校验失败"; exit 1; }
-          echo "小米系开机兼容补丁应用并校验完成。"
 
       - name: Fix missing vm_flags_clear for VMA padding
         working-directory: kernel_workspace/common
@@ -1160,7 +1128,7 @@ jobs:
           path: kernel_workspace/sturdy-journey
           persist-credentials: false
 
-      - name: 修复小米 15 OS4 的 EROFS LZ4 原地解压
+      - name: 修复小米6.6 内核 EROFS / LZ4 原地解压
         if: ${{ inputs.enable_xiaomi_lz4asm_fix }}
         working-directory: kernel_workspace/common
         shell: bash
@@ -1483,17 +1451,6 @@ jobs:
           # 移除生成受保护导出清单的配置，使原厂模块可以导出对应符号。
           sed -i '/^[[:space:]]*protected_module_names_list[[:space:]]*=[[:space:]]*":gki_[a-z0-9_]*_protected_module_names",[[:space:]]*$/d' BUILD.bazel
 
-      - name: 内置 Xiaomi 15 OS4.0.4.0 模块证书
-        if: ${{ inputs.trust_dada_os4_module_cert }}
-        working-directory: kernel_workspace/common
-        shell: bash
-        run: |
-          set -euo pipefail
-          cert=dada-os4.0.4.0-module-signing.pem
-          install -m 644 "$GITHUB_WORKSPACE/kernel_patches/xiaomi/$cert" "certs/$cert"
-          scripts/config --file arch/arm64/configs/gki_defconfig \
-            --set-str SYSTEM_TRUSTED_KEYS "certs/$cert"
-
       - name: Commit kernel changes
         working-directory: kernel_workspace/common
         run: |
@@ -1594,20 +1551,6 @@ jobs:
            cd ./AnyKernel3
            wget https://github.com/cctv18/KPatch-Next/releases/latest/download/kpn.zip
          fi
-
-      - name: 验证 Xiaomi 15 OS4.0.4.0 模块证书
-        if: ${{ inputs.trust_dada_os4_module_cert }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          openssl x509 -in kernel_patches/xiaomi/dada-os4.0.4.0-module-signing.pem -outform DER |
-            python3 -c '
-          from pathlib import Path
-          import sys
-
-          if sys.stdin.buffer.read() not in Path("output/Image").read_bytes():
-              raise SystemExit("::error::Image 中缺少 Xiaomi 15 OS4.0.4.0 模块证书")
-          '
 
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4

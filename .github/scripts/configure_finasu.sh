@@ -8,6 +8,16 @@ options=(--enable KSU --enable KPROBES --enable KALLSYMS_ALL --enable EXT4_FS --
 backend=KSU_HOOK_TRACEPOINT
 if [[ "$KSU_SUSFS_ENABLED" == true ]]; then
   options+=(--enable THREAD_INFO_IN_TASK)
+
+  # https://github.com/LyraVoid/FinaSU/issues/128
+  # v2.2.0 的独立后端引用了 SUSFS 缺失的接口，6.6+ 还可能传入错误的参数。
+  # 仅匹配该版文件。启用 SUS_PATH 时使用上游已有的“不支持”分支，保留 SUSFS 配置。
+  path_source="$driver/feature/path_hide.c"
+  if [[ -f "$path_source" && "$(git hash-object "$path_source")" == 58a75d6d5d309371fc6397da0a82c1547ddee8ec ]]; then
+    sed -i 's/^#if defined(__aarch64__)$/& \&\& !defined(CONFIG_KSU_SUSFS_SUS_PATH)/' "$path_source"
+    echo "::warning::FinaSU #128，启用 SUS_PATH 时禁用 v2.2.0 不兼容的独立路径隐藏后端"
+  fi
+
   check_inline="$driver/tools/check_susfs_inline.sh"
   if grep -q '^config KSU_HOOK_SUSFS_INLINE' "$driver/Kconfig" &&
      [[ -f "$check_inline" ]] && chmod +x "$check_inline" &&

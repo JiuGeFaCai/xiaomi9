@@ -11,17 +11,18 @@ on:
           - ubuntu-24.04
           - self-hosted
       ksu_variant:
-        description: "KernelSU 变体（SukiSU=Nova/旧版 Ultra，ksunext=Next，ksu=官方，none=不集成）"
+        description: "KernelSU 变体（SukiSU=Nova/旧版 Ultra，FinaSU，ksunext=Next，ksu=官方，none=不集成）"
         type: choice
         options:
           - SukiSU
           - BakaSU
+          - FinaSU
           - ksunext
           - ksu
           - none
         default: BakaSU
       sukisu_version:
-        description: "KSU 分支/标签/提交（留空自动；SukiSU 用 builtin；Next 用 dev-susfs；官方 ksu 留空使用最新稳定版；none 忽略）"
+        description: "KSU 分支/标签/提交（留空自动；SukiSU 用 builtin；FinaSU 用 master；Next 用 dev-susfs；官方 ksu 留空使用最新稳定版；none 忽略）"
         required: false
         default: ""
       ksu_version_override:
@@ -207,6 +208,7 @@ jobs:
       - name: Set up KernelSU
         shell: bash
         env:
+          GH_TOKEN: ${{ inputs.ksu_variant == 'FinaSU' && github.token || '' }}
           KSU_REF_IN: ${{ github.event.inputs.sukisu_version }}
           KSU_STABLE_TAG: ${{ needs.ksu_release.outputs.tag }}
           KSU_STABLE_SHA: ${{ needs.ksu_release.outputs.sha }}
@@ -247,6 +249,8 @@ jobs:
           if [ -z "$KSU_REF" ]; then
             if [ "$KSU_VARIANT" = "SukiSU" ]; then
               KSU_REF=builtin
+            elif [ "$KSU_VARIANT" = "FinaSU" ]; then
+              KSU_REF=master
             elif [ "$KSU_VARIANT" = "ksunext" ]; then
               KSU_REF=dev-susfs
             elif [ "$KSU_VARIANT" = "ksu" ]; then
@@ -282,6 +286,11 @@ jobs:
               KSU_NAME=BakaSU
               echo "添加 BakaSU..."
               curl -fLSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s -- "$KSU_REF"
+              ;;
+            "FinaSU")
+              KSU_DIR=KernelSU
+              KSU_NAME=FinaSU
+              bash "$GITHUB_WORKSPACE/.github/scripts/setup_finasu.sh" "$KSU_DIR" "$KSU_REF"
               ;;
             "ksunext")
               KSU_DIR=KernelSU-Next
@@ -335,7 +344,7 @@ jobs:
               BASE_COMMIT=$(git merge-base HEAD "refs/remotes/origin/$BASE_BRANCH" 2>/dev/null || git merge-base HEAD refs/remotes/origin/main 2>/dev/null || echo HEAD)
               KSU_VERSION=$(expr "$(git rev-list --count "$BASE_COMMIT")" + 30000)
               ;;
-            "ksu") KSU_VERSION=$(expr "$(git rev-list --count HEAD)" + 30000) ;;
+            "ksu"|"FinaSU") KSU_VERSION=$(expr "$(git rev-list --count HEAD)" + 30000) ;;
           esac
           [ -z "$KSU_VER_OVERRIDE" ] || KSU_VERSION="$KSU_VER_OVERRIDE"
           KSU_VERSION_TO_PATCH="$KSU_VER_OVERRIDE"
@@ -343,7 +352,7 @@ jobs:
           if [ "$KSU_VARIANT" = "SukiSU" ]; then
             KSU_VERSION_TO_PATCH=""
           fi
-          if [ "$KSU_VARIANT" = "ksunext" ] || [ "$KSU_VARIANT" = "ksu" ]; then
+          if [ "$KSU_VARIANT" = "ksunext" ] || [ "$KSU_VARIANT" = "ksu" ] || [ "$KSU_VARIANT" = "FinaSU" ]; then
             KSU_VERSION_TO_PATCH="$KSU_VERSION"
           fi
           # 官方 KSU 开启 SUSFS 时，先应用补丁，再覆盖版本，避免改坏补丁上下文。
@@ -354,7 +363,7 @@ jobs:
             PATCHED=0
             for VF in kernel/Kbuild kernel/Makefile; do
               [ -f "$VF" ] || continue
-              # SukiSU/BakaSU 使用 :=，官方 KSU/Next 使用 $(eval KSU_VERSION=...)。
+              # SukiSU/BakaSU 使用 :=，官方 KSU/Next/FinaSU 使用 $(eval KSU_VERSION=...)。
               if grep -qE '^[[:space:]]*KSU_VERSION[[:space:]]*:?=' "$VF"; then
                 sed -i -E "s|^([[:space:]]*)KSU_VERSION[[:space:]]*:?=.*|\1KSU_VERSION := $KSU_VERSION_TO_PATCH|" "$VF"
                 PATCHED=1
@@ -510,7 +519,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/scripts/fix_susfs_unused_helpers.py" "$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/common"
 
       - name: Guard unsupported KernelSU SUSFS calls
-        if: ${{ env.KSU_SUSFS_ENABLED == 'true' }}
+        # FinaSU 已按所选 SUSFS 探测可用接口，保留其原生兼容门控。
+        if: ${{ env.KSU_SUSFS_ENABLED == 'true' && env.KSU_VARIANT != 'FinaSU' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -558,8 +568,10 @@ jobs:
             ./common/scripts/config --file "$CONFIG_FILE" --set-str KSU_FULL_NAME_FORMAT "%TAG_NAME%-%COMMIT_SHA%@${BAKASU_TAG}"
           fi
 
-          # SukiSU Ultra配置
-          if [ "$KSU_ENABLED" = "true" ]; then
+          # KernelSU 配置
+          if [ "$KSU_VARIANT" = "FinaSU" ]; then
+            bash "$GITHUB_WORKSPACE/.github/scripts/configure_finasu.sh" "$CONFIG_FILE"
+          elif [ "$KSU_ENABLED" = "true" ]; then
             echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
           else
             sed -i -E '/^(CONFIG_KSU(_[A-Z0-9_]+)?=|# CONFIG_KSU(_[A-Z0-9_]+)? is not set)/d' "$CONFIG_FILE"
@@ -572,10 +584,9 @@ jobs:
           sed -i -E '/^(CONFIG_KPM=|# CONFIG_KPM is not set)/d' "$CONFIG_FILE"
           if [ "$KPM_ENABLE" = "builtin" ] && [ "$KSU_ENABLED" = "true" ]; then
             echo "CONFIG_KPM=y" >> "$CONFIG_FILE"
-          else
+          elif [ "$KSU_VARIANT" != "FinaSU" ]; then
             echo "# CONFIG_KPM is not set" >> "$CONFIG_FILE"
           fi
-
 
           # SUSFS配置
           if [ "$KSU_SUSFS_ENABLED" = "true" ]; then

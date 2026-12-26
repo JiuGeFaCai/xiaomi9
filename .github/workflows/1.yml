@@ -486,7 +486,7 @@ jobs:
         if: ${{ env.KSU_SUSFS_ENABLED == 'true' && inputs.ANDROID_VERSION == 'android17' && inputs.KERNEL_VERSION == '6.18' }}
         uses: actions/checkout@v4
         with:
-          repository: JiuGeFaCai/susfs4ksu-6.18
+          repository: LingLuo17/susfs4ksu
           ref: ${{ inputs.sus_enable && inputs.sus_version || 'gki-android17-6.18' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: kernel_workspace/susfs4ksu

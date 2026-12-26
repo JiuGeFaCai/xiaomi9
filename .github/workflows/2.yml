@@ -815,7 +815,7 @@ jobs:
          if [ "$KPM_ENABLE" = "builtin" ]; then
            echo "正在应用内置 KPM 并修补内核: $OUTDIR/Image"
            cd "$OUTDIR"
-           curl -LO "https://github.com/SukiSU-Ultra/SukiSU_KernelPatch_patch/releases/latest/download/patch_linux"
+           curl -fL --retry 3 -o patch_linux "https://codeberg.org/ShirkNeko/SukiSU_KernelPatch_patch/releases/download/latest/patch_linux"
            chmod +x patch_linux
            ./patch_linux
            rm -f Image
